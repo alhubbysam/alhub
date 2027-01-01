@@ -1269,3 +1269,26 @@ function LabCard({
 }
 
 export default App
+import {
+  subscribeToTasks,
+  addStudyTask,
+  toggleStudyTask,
+  deleteStudyTask,
+} from './firebase/tasks'
+
+import type { StudyTask } from './firebase/tasks'
+
+import {
+  subscribeToProgress,
+} from './firebase/progress'
+
+import {
+  subscribeToBookmarks,
+  removeBookmark,
+} from './firebase/bookmarks'
+
+import type { StudyProgress } from './types/database'
+
+import type { StudentBookmark } from './firebase/bookmarks'
+
+import { updateStudentProfile } from './firebase/profiles'
