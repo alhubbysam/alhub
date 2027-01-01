@@ -1,0 +1,170 @@
+
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isSelf(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return signedIn()
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == "admin";
+    }
+
+    // STUDENT PROFILES
+    match /users/{uid} {
+
+      allow create: if isSelf(uid)
+        && request.resource.data.uid == uid
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.role == "student"
+        && request.resource.data.keys().hasOnly([
+          "uid",
+          "displayName",
+          "email",
+          "role",
+          "language",
+          "provider",
+          "emailVerified",
+          "createdAt",
+          "lastSignInAt",
+          "updatedAt",
+          "photoURL",
+          "academicYear"
+        ]);
+
+      allow read: if isSelf(uid) || isAdmin();
+
+      allow update: if isAdmin() || (
+        isSelf(uid)
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.email == resource.data.email
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly([
+            "displayName",
+            "language",
+            "photoURL",
+            "academicYear",
+            "updatedAt",
+            "provider",
+            "emailVerified",
+            "lastSignInAt"
+          ])
+      );
+
+      allow delete: if isAdmin();
+
+      // PERSONAL STUDY TASKS
+      match /tasks/{taskId} {
+        allow read, create, update, delete: if isSelf(uid);
+      }
+
+      // PERSONAL BOOKMARKS
+      match /bookmarks/{bookmarkId} {
+        allow read, create, update, delete: if isSelf(uid);
+      }
+    }
+
+    // SUBJECTS AND LESSONS
+    match /subjects/{subjectId} {
+      allow read: if resource.data.published == true || isAdmin();
+      allow write: if isAdmin();
+
+      match /units/{unitId} {
+        allow read: if get(
+          /databases/$(database)/documents/subjects/$(subjectId)
+        ).data.published == true || isAdmin();
+
+        allow write: if isAdmin();
+
+        match /lessons/{lessonId} {
+          allow read: if resource.data.published == true || isAdmin();
+          allow write: if isAdmin();
+        }
+      }
+    }
+
+    // STUDY PLANS
+    match /studyPlans/{planId} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    // PROGRESS
+    match /progress/{progressId} {
+      allow read: if (
+        signedIn() && resource.data.uid == request.auth.uid
+      ) || isAdmin();
+
+      allow create: if signedIn()
+        && request.resource.data.uid == request.auth.uid;
+
+      allow update: if signedIn()
+        && resource.data.uid == request.auth.uid
+        && request.resource.data.uid == resource.data.uid;
+
+      allow delete: if isAdmin();
+    }
+
+    // HELP TICKETS
+    match /helpTickets/{ticketId} {
+      allow create: if signedIn()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.status == "open"
+        && request.resource.data.keys().hasOnly([
+          "uid",
+          "subject",
+          "message",
+          "status",
+          "createdAt",
+          "updatedAt"
+        ]);
+
+      allow read: if signedIn()
+        && (resource.data.uid == request.auth.uid || isAdmin());
+
+      allow update, delete: if isAdmin();
+
+      match /replies/{replyId} {
+        allow read: if isAdmin()
+          || (
+            signedIn()
+            && get(
+              /databases/$(database)/documents/helpTickets/$(ticketId)
+            ).data.uid == request.auth.uid
+          );
+
+        allow create, update, delete: if isAdmin();
+      }
+    }
+
+    // NOTIFICATIONS
+    match /notifications/{notificationId} {
+      allow read: if signedIn()
+        && (
+          resource.data.recipientUid == request.auth.uid
+          || isAdmin()
+        );
+
+      allow create, update, delete: if isAdmin();
+    }
+
+    // ARTICLES
+    match /articles/{articleId} {
+      allow read: if resource.data.status == "published" || isAdmin();
+      allow write: if isAdmin();
+    }
+
+    // DEFAULT DENY
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
