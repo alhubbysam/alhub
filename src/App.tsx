@@ -1,4 +1,4 @@
-﻿import { syllabusEntries } from './data/syllabus'
+import { syllabusEntries } from './data/syllabus'
 import type { SyllabusGrade } from './data/syllabus'
 import { useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
@@ -11,7 +11,15 @@ import {
 import './App.css'
 import { useAuth } from './contexts/AuthContext'
 import { subjects as subjectData } from './data/subjects'
-import type { SubjectKey } from './types/database'
+import type { SubjectKey, StudyProgress } from './types/database'
+import {
+  subscribeToTasks, addStudyTask, toggleStudyTask, deleteStudyTask,
+} from './firebase/tasks'
+import type { StudyTask } from './firebase/tasks'
+import { subscribeToProgress } from './firebase/progress'
+import { subscribeToBookmarks, removeBookmark } from './firebase/bookmarks'
+import type { StudentBookmark } from './firebase/bookmarks'
+import { updateStudentProfile } from './firebase/profiles'
 
 type Locale = 'si' | 'en'
 type Page = 'overview' | 'subjects' | 'planner' | 'practicals' | 'progress' | 'bookmarks' | 'settings'
@@ -48,7 +56,7 @@ const subjects = subjectData.map((subject) => {
     en: subject.titleEn,
     descSi: subject.descriptionSi,
     descEn: subject.descriptionEn ?? subject.descriptionSi,
-    progress: presentation.progress,
+    progress: 0,
     units: 0,
   }
 })
@@ -61,8 +69,6 @@ const roadmap = [
   { date: 'Jan – Feb 2029', si: 'සම්පූර්ණ විෂය නිර්දේශය අවසන් කිරීම', en: 'Finish the complete syllabus', tag: 'Syllabus deadline', state: 'target' },
   { date: 'Mar – Jul 2029', si: 'Revision, Past Papers සහ timed papers', en: 'Revision, past papers and timed exams', tag: 'Final revision', state: 'future' },
 ]
-
-const weekBars = [3, 4, 2, 5, 3, 6, 2]
 
 const daysUntilExam = Math.max(
   0,
@@ -80,11 +86,10 @@ function App() {
   const [mobileOpen, setMobileOpen] = useState(false)
   const [modal, setModal] = useState(false)
   const [search, setSearch] = useState('')
-  const [tasks, setTasks] = useState([
-    { id: 1, text: 'අද පාඩම් සැලැස්ම පරීක්ෂා කරන්න', done: false },
-    { id: 2, text: 'පසුගිය පාඩම නැවත කියවන්න', done: false },
-    { id: 3, text: 'ප්‍රශ්න 10ක් පුහුණු වන්න', done: true },
-  ])
+  const [tasks, setTasks] = useState<StudyTask[]>([])
+  const [progress, setProgress] = useState<StudyProgress[]>([])
+  const [bookmarks, setBookmarks] = useState<StudentBookmark[]>([])
+  const [taskError, setTaskError] = useState('')
   const [newTask, setNewTask] = useState('')
   const [studentName, setStudentName] = useState(localStorage.getItem('alhub-student') || '')
   const [formName, setFormName] = useState('')
@@ -106,6 +111,7 @@ function App() {
     loginWithGoogle,
     linkEmailPassword,
     logout,
+    refreshProfile,
   } = useAuth()
 
   const t = copy[locale]
@@ -123,6 +129,47 @@ function App() {
     document.documentElement.classList.toggle('dark', dark)
   }, [dark])
 
+  useEffect(() => {
+    if (!user) {
+      setTasks([])
+      setTaskError('')
+      return
+    }
+    return subscribeToTasks(user.uid, setTasks, (error: Error) => {
+      console.error('Tasks loading failed:', error)
+      setTaskError(locale === 'si' ? 'කාර්යයන් ලබාගත නොහැක.' : 'Unable to load study tasks.')
+    })
+  }, [user?.uid])
+
+  useEffect(() => {
+    if (!user) {
+      setProgress([])
+      return
+    }
+    return subscribeToProgress(user.uid, setProgress, (error: Error) => {
+      console.error('Progress loading failed:', error)
+    })
+  }, [user?.uid])
+
+  useEffect(() => {
+    if (!user) {
+      setBookmarks([])
+      return
+    }
+    return subscribeToBookmarks(user.uid, setBookmarks, (error: Error) => {
+      console.error('Bookmarks loading failed:', error)
+    })
+  }, [user?.uid])
+
+  useEffect(() => {
+    if (!user || !profile) return
+    const language = locale === 'si' ? 'si' : 'en'
+    if (profile.language === language) return
+    updateStudentProfile(user.uid, { language })
+      .then(() => refreshProfile())
+      .catch((error: Error) => console.error('Language preference update failed:', error))
+  }, [locale, user?.uid, profile?.language])
+
   const navItems = useMemo(() => [
     { id: 'overview' as Page, label: t.overview, icon: Home },
     { id: 'subjects' as Page, label: t.subjects, icon: BookOpen },
@@ -138,16 +185,53 @@ function App() {
     setSearch('')
   }
 
-  const addTask = () => {
-    if (newTask.trim()) {
-      setTasks((old) => [...old, {
-        id: Date.now(),
-        text: newTask.trim(),
-        done: false,
-      }])
+  const addTask = async () => {
+    if (!newTask.trim()) return
+    if (!user) {
+      setModal(true)
+      return
+    }
+    try {
+      setTaskError('')
+      await addStudyTask(user.uid, newTask)
       setNewTask('')
+    } catch (error: unknown) {
+      console.error('Task creation failed:', error)
+      setTaskError(locale === 'si' ? 'කාර්යය සුරැකිය නොහැක.' : 'Unable to save task. Please try again.')
     }
   }
+
+  const handleTaskToggle = async (task: StudyTask) => {
+    if (!user) return
+    try {
+      setTaskError('')
+      await toggleStudyTask(user.uid, task.id, !task.done)
+    } catch (error: unknown) {
+      console.error('Task update failed:', error)
+      setTaskError(locale === 'si' ? 'කාර්යය යාවත්කාලීන කළ නොහැක.' : 'Unable to update task.')
+    }
+  }
+
+  const handleTaskDelete = async (taskId: string) => {
+    if (!user) return
+    try {
+      setTaskError('')
+      await deleteStudyTask(user.uid, taskId)
+    } catch (error: unknown) {
+      console.error('Task deletion failed:', error)
+      setTaskError(locale === 'si' ? 'කාර්යය මකා දැමිය නොහැක.' : 'Unable to delete task.')
+    }
+  }
+
+  const completedLessons = progress.filter(
+    (item) => item.status === 'completed'
+  ).length
+
+  const getCompletedForSubject = (subjectId: SubjectKey) =>
+    progress.filter(
+      (item) => item.subjectId === subjectId && item.status === 'completed'
+    ).length
+
 
   const handleAuthentication = async (e: FormEvent) => {
     e.preventDefault()
@@ -498,9 +582,9 @@ function App() {
             </section>
 
             <section className="stats-grid">
-              <StatCard icon={<Target />} label={t.overall} value="8%" note={locale === 'si' ? 'ආරම්භක demo දත්ත' : 'Starter demo data'} color="violet" />
-              <StatCard icon={<BookOpen />} label={t.completed} value="12" note={locale === 'si' ? 'පාඩම්' : 'lessons'} color="blue" />
-              <StatCard icon={<Clock3 />} label={t.study} value="25h" note={locale === 'si' ? 'පසුගිය දින 7' : 'Last 7 days'} color="cyan" />
+              <StatCard icon={<Target />} label={t.overall} value="—" note={locale === 'si' ? 'පාඩම් නාමාවලිය සකස් වෙමින්' : 'Lesson catalogue pending'} color="violet" />
+              <StatCard icon={<BookOpen />} label={t.completed} value={String(completedLessons)} note={locale === 'si' ? 'සම්පූර්ණ කළ පාඩම්' : 'Completed lessons'} color="blue" />
+              <StatCard icon={<Clock3 />} label={t.study} value="—" note={locale === 'si' ? 'කාලය මැනීම ඉදිරියේදී' : 'Time tracking coming later'} color="cyan" />
               <StatCard icon={<CalendarDays />} label={t.days} value={daysUntilExam.toLocaleString()} note="A/L · Aug 2029" color="orange" />
             </section>
 
@@ -559,29 +643,13 @@ function App() {
                       <h2>{t.weekly}</h2>
                       <p>{locale === 'si' ? 'පසුගිය දින 7' : 'Last 7 days'}</p>
                     </div>
-                    <span className="chart-total">25h</span>
+                    <span className="chart-total">—</span>
                   </div>
-                  <div className="bar-chart" role="img" aria-label="Weekly study hours bar chart">
-                    {weekBars.map((v, i) => (
-                      <div className="bar-column" key={i}>
-                        <div className="bar-track">
-                          <div
-                            className={`bar-fill ${i === 5 ? 'highlight' : ''}`}
-                            style={{ height: `${v / 6 * 100}%` }}
-                          />
-                        </div>
-                        <span>
-                          {locale === 'si'
-                            ? ['ස', 'අ', 'බ', 'බ්‍ර', 'සි', 'සෙ', 'ඉ'][i]
-                            : ['M', 'T', 'W', 'T', 'F', 'S', 'S'][i]}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="chart-legend">
-                    <span><i /> {locale === 'si' ? 'අධ්‍යයන පැය' : 'Study hours'}</span>
-                    <span>{t.chartNote}</span>
-                  </div>
+                  <p className="small-note">
+                    {locale === 'si'
+                      ? 'අධ්‍යයන කාලය මැනීමේ පහසුකම ඉදිරියේදී එක් කරනු ලැබේ.'
+                      : 'Study-time tracking will be added in a later update.'}
+                  </p>
                 </div>
 
                 <div className="panel tasks-panel">
@@ -593,20 +661,30 @@ function App() {
                     <ClipboardList size={19} className="muted-icon" />
                   </div>
                   <div className="task-list">
+                    {tasks.length === 0 && (
+                      <p className="small-note">
+                        {locale === 'si'
+                          ? 'තවම කාර්යයන් නැත. අලුත් කාර්යයක් එක් කරන්න.'
+                          : 'No tasks yet. Add your first study task.'}
+                      </p>
+                    )}
                     {tasks.map((task) => (
-                      <label className={`task-row ${task.done ? 'task-done' : ''}`} key={task.id}>
-                        <input
-                          type="checkbox"
-                          checked={task.done}
-                          onChange={() => setTasks((old) =>
-                            old.map((x) => x.id === task.id ? { ...x, done: !x.done } : x)
-                          )}
-                        />
-                        <span className="fake-check"><Check size={12} /></span>
-                        <span>{task.text}</span>
-                      </label>
+                      <div className={`task-row ${task.done ? 'task-done' : ''}`} key={task.id}>
+                        <label>
+                          <input type="checkbox" checked={task.done}
+                            onChange={() => handleTaskToggle(task)} />
+                          <span className="fake-check"><Check size={12} /></span>
+                          <span>{task.text}</span>
+                        </label>
+                        <button className="icon-btn" type="button"
+                          aria-label="Delete task"
+                          onClick={() => handleTaskDelete(task.id)}>
+                          <X size={14} />
+                        </button>
+                      </div>
                     ))}
                   </div>
+                  {taskError && <p role="alert" style={{ color: '#ef6464' }}>{taskError}</p>}
                   <div className="add-task">
                     <input
                       value={newTask}
@@ -814,25 +892,30 @@ function App() {
                 : 'Track your learning activity in one place.'}
             />
             <div className="stats-grid">
-              <StatCard icon={<Target />} label={t.overall} value="8%" note="Demo data" color="violet" />
-              <StatCard icon={<BookOpen />} label={t.completed} value="12" note="Demo data" color="blue" />
-              <StatCard icon={<Clock3 />} label={t.study} value="25h" note="Demo data" color="cyan" />
-              <StatCard icon={<TrendingUp />} label={locale === 'si' ? 'සතියේ ඉලක්කය' : 'Weekly goal'} value="25/30h" note="Demo data" color="orange" />
+              <StatCard icon={<Target />} label={t.overall} value="—" note={locale === 'si' ? 'පාඩම් නාමාවලිය සකස් වෙමින්' : 'Lesson catalogue pending'} color="violet" />
+              <StatCard icon={<BookOpen />} label={t.completed} value={String(completedLessons)} note={locale === 'si' ? 'සම්පූර්ණ කළ පාඩම්' : 'Completed lessons'} color="blue" />
+              <StatCard icon={<Bookmark />} label={t.bookmarks} value={String(bookmarks.length)} note={locale === 'si' ? 'සුරැකි අයිතම' : 'Saved items'} color="cyan" />
+              <StatCard icon={<ClipboardList />} label={locale === 'si' ? 'ඉතිරි කාර්යයන්' : 'Pending tasks'} value={String(tasks.filter((task) => !task.done).length)} note={locale === 'si' ? 'සම්පූර්ණ නොකළ' : 'Not completed'} color="orange" />
             </div>
             <div className="panel progress-panel">
-              <h2>{locale === 'si' ? 'විෂය අනුව ප්‍රගතිය' : 'Progress by learning area'}</h2>
-              {subjects.map((s) => (
-                <div className="progress-row" key={s.id}>
+              <h2>{locale === 'si' ? 'විෂය අනුව සම්පූර්ණ කළ පාඩම්' : 'Completed lessons by subject'}</h2>
+              {subjects.map((subject) => (
+                <div className="progress-row" key={subject.id}>
                   <div>
-                    <strong>{locale === 'si' ? s.si : s.en}</strong>
-                    <span>{s.progress}%</span>
+                    <strong>{locale === 'si' ? subject.si : subject.en}</strong>
+                    <span>{getCompletedForSubject(subject.id)}</span>
                   </div>
                   <div className="progress-track">
-                    <i className={s.color} style={{ width: `${s.progress}%` }} />
+                    <i className={subject.color}
+                      style={{ width: `${Math.min(getCompletedForSubject(subject.id) * 5, 100)}%` }} />
                   </div>
                 </div>
               ))}
-              <p className="small-note">{t.chartNote}</p>
+              <p className="small-note">
+                {locale === 'si'
+                  ? 'පාඩම් ප්‍රගතිය පාඩම් පිටුවලින් සලකුණු කළ පසු මෙහි යාවත්කාලීන වේ.'
+                  : 'Progress updates here when lesson completion is recorded from lesson pages.'}
+              </p>
             </div>
           </>}
 
@@ -844,18 +927,41 @@ function App() {
                 ? 'ඔබ පසුව කියවීමට සුරැකි පාඩම් මෙහි පෙන්වනු ඇත.'
                 : 'Lessons you save for later will appear here.'}
             />
-            <div className="empty-state">
-              <div className="empty-icon"><Bookmark size={25} /></div>
-              <h3>{locale === 'si' ? 'තවම සුරැකි පාඩම් නැත' : 'No saved lessons yet'}</h3>
-              <p>
-                {locale === 'si'
-                  ? 'පාඩමක් විවෘත කර Bookmark කළ විට එය මෙහි දිස්වේ.'
-                  : 'Bookmark a lesson and it will appear here.'}
-              </p>
-              <button className="primary-btn" onClick={() => changePage('subjects')}>
-                {t.learn}<ChevronRight size={16} />
-              </button>
-            </div>
+            {bookmarks.length === 0 ? (
+              <div className="empty-state">
+                <div className="empty-icon"><Bookmark size={25} /></div>
+                <h3>{locale === 'si' ? 'තවම සුරැකි පාඩම් නැත' : 'No saved lessons yet'}</h3>
+                <p>
+                  {locale === 'si'
+                    ? 'පාඩමක් විවෘත කර Bookmark කළ විට එය මෙහි දිස්වේ.'
+                    : 'Bookmark a lesson and it will appear here.'}
+                </p>
+                <button className="primary-btn" onClick={() => changePage('subjects')}>
+                  {t.learn}<ChevronRight size={16} />
+                </button>
+              </div>
+            ) : (
+              <div className="panel">
+                {bookmarks.map((item) => (
+                  <div className="syllabus-entry" key={item.id}>
+                    <div>
+                      <strong>{locale === 'si' ? item.titleSi : item.titleEn}</strong>
+                      <small>{item.subjectId}</small>
+                    </div>
+                    <button className="icon-btn" type="button"
+                      aria-label={locale === 'si' ? 'සුරැකීම ඉවත් කරන්න' : 'Remove bookmark'}
+                      onClick={() => {
+                        if (!user) return
+                        removeBookmark(user.uid, item.id).catch((error: Error) => {
+                          console.error('Bookmark removal failed:', error)
+                        })
+                      }}>
+                      <X size={16} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </>}
 
           {page === 'settings' && <>
@@ -1223,15 +1329,12 @@ function SubjectCard({
       <p>{locale === 'si' ? subject.descSi : subject.descEn}</p>
       <div className="subject-card-bottom">
         <span>
-          {subject.progress}% {locale === 'si' ? 'demo ප්‍රගතිය' : 'sample progress'}
+          {locale === 'si' ? 'පාඩම් ගවේෂණය කරන්න' : 'Explore lessons'}
         </span>
         <ChevronRight size={17} />
       </div>
       <div className="subject-progress">
-        <i
-          className={subject.color}
-          style={{ width: `${subject.progress}%` }}
-        />
+        <i className={subject.color} style={{ width: '0%' }} />
       </div>
     </button>
   )
@@ -1269,26 +1372,3 @@ function LabCard({
 }
 
 export default App
-import {
-  subscribeToTasks,
-  addStudyTask,
-  toggleStudyTask,
-  deleteStudyTask,
-} from './firebase/tasks'
-
-import type { StudyTask } from './firebase/tasks'
-
-import {
-  subscribeToProgress,
-} from './firebase/progress'
-
-import {
-  subscribeToBookmarks,
-  removeBookmark,
-} from './firebase/bookmarks'
-
-import type { StudyProgress } from './types/database'
-
-import type { StudentBookmark } from './firebase/bookmarks'
-
-import { updateStudentProfile } from './firebase/profiles'
