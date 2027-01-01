@@ -16,8 +16,8 @@ import {
   subscribeToTasks, addStudyTask, toggleStudyTask, deleteStudyTask,
 } from './firebase/tasks'
 import type { StudyTask } from './firebase/tasks'
-import { subscribeToProgress } from './firebase/progress'
-import { subscribeToBookmarks, removeBookmark } from './firebase/bookmarks'
+import { subscribeToProgress, updateLessonProgress } from './firebase/progress'
+import { subscribeToBookmarks, addBookmark, removeBookmark } from './firebase/bookmarks'
 import type { StudentBookmark } from './firebase/bookmarks'
 import { updateStudentProfile } from './firebase/profiles'
 
@@ -769,31 +769,108 @@ function App() {
         </h3>
 
         <div className="syllabus-entry-list">
-          {entries.map((entry) => (
-            <div className="syllabus-entry" key={entry.id}>
-              <div>
-                <strong>
-                  {entry.kind === 'unit'
-                    ? `Unit ${entry.number}: `
-                    : ''}
-                  {locale === 'si'
-                    ? entry.titleSi || entry.titleEn
-                    : entry.titleEn}
-                </strong>
+          {entries.map((entry) => {
+            const isBookmarked = bookmarks.some(
+              (item) => item.lessonId === entry.id
+            )
+            const isCompleted = progress.some(
+              (item) => item.lessonId === entry.id && item.status === 'completed'
+            )
 
-                {entry.competencyCodes?.length ? (
-                  <small>
-                    {locale === 'si' ? 'නිපුණතා: ' : 'Competencies: '}
-                    {entry.competencyCodes.join(', ')}
-                  </small>
-                ) : null}
+            return (
+              <div className="syllabus-entry" key={entry.id}>
+                <div className="syllabus-entry-main">
+                  <strong>
+                    {entry.kind === 'unit'
+                      ? `Unit ${entry.number}: `
+                      : ''}
+                    {locale === 'si'
+                      ? entry.titleSi || entry.titleEn
+                      : entry.titleEn}
+                  </strong>
+
+                  {entry.competencyCodes?.length ? (
+                    <small>
+                      {locale === 'si' ? 'නිපුණතා: ' : 'Competencies: '}
+                      {entry.competencyCodes.join(', ')}
+                    </small>
+                  ) : null}
+
+                  {entry.periods !== undefined && (
+                    <small>{entry.periods} {locale === 'si' ? 'කාලච්ඡේද' : 'periods'}</small>
+                  )}
+                </div>
+
+                <div className="syllabus-entry-actions" style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                  <button
+                    className={`icon-btn ${isBookmarked ? 'selected' : ''}`}
+                    type="button"
+                    title={isBookmarked
+                      ? (locale === 'si' ? 'සුරැකීම ඉවත් කරන්න' : 'Remove bookmark')
+                      : (locale === 'si' ? 'පාඩම සුරකින්න' : 'Bookmark item')}
+                    aria-label={isBookmarked
+                      ? (locale === 'si' ? 'සුරැකීම ඉවත් කරන්න' : 'Remove bookmark')
+                      : (locale === 'si' ? 'පාඩම සුරකින්න' : 'Bookmark item')}
+                    onClick={async () => {
+                      if (!user) {
+                        setModal(true)
+                        return
+                      }
+
+                      try {
+                        if (isBookmarked) {
+                          const saved = bookmarks.find((item) => item.lessonId === entry.id)
+                          if (saved) await removeBookmark(user.uid, saved.id)
+                        } else {
+                          await addBookmark(user.uid, {
+                            lessonId: entry.id,
+                            subjectId: entry.subjectId,
+                            unitId: entry.id,
+                            titleSi: entry.titleSi || entry.titleEn || 'Untitled',
+                            titleEn: entry.titleEn || entry.titleSi || 'Untitled',
+                          })
+                        }
+                      } catch (error: unknown) {
+                        console.error('Bookmark update failed:', error)
+                      }
+                    }}
+                  >
+                    <Bookmark size={16} fill={isBookmarked ? 'currentColor' : 'none'} />
+                  </button>
+
+                  <button
+                    className={`icon-btn ${isCompleted ? 'selected' : ''}`}
+                    type="button"
+                    title={isCompleted
+                      ? (locale === 'si' ? 'සම්පූර්ණ කළ ලෙස සලකුණු කර ඇත' : 'Completed')
+                      : (locale === 'si' ? 'සම්පූර්ණ කළ ලෙස සලකුණු කරන්න' : 'Mark as completed')}
+                    aria-label={isCompleted
+                      ? (locale === 'si' ? 'සම්පූර්ණ කළ ලෙස සලකුණු කර ඇත' : 'Completed')
+                      : (locale === 'si' ? 'සම්පූර්ණ කළ ලෙස සලකුණු කරන්න' : 'Mark as completed')}
+                    onClick={async () => {
+                      if (!user) {
+                        setModal(true)
+                        return
+                      }
+
+                      try {
+                        await updateLessonProgress(
+                          user.uid,
+                          entry.id,
+                          entry.subjectId,
+                          isCompleted ? 'in-progress' : 'completed'
+                        )
+                      } catch (error: unknown) {
+                        console.error('Lesson progress update failed:', error)
+                      }
+                    }}
+                  >
+                    <Check size={16} />
+                  </button>
+                </div>
               </div>
-
-              {entry.periods !== undefined && (
-                <span>{entry.periods} {locale === 'si' ? 'කාලච්ඡේද' : 'periods'}</span>
-              )}
-            </div>
-          ))}
+            )
+          })}
         </div>
       </section>
     )
