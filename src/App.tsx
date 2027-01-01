@@ -228,6 +228,21 @@ function App() {
   const completedLessons = progress.filter(
     (item) => item.status === 'completed'
   ).length
+  const inProgressLessons = progress.filter(
+    (item) => item.status === 'in-progress'
+  ).length
+  const pendingTasks = tasks.filter((task) => !task.done).length
+  const recentStudyActivity = [...progress]
+    .filter((item) => item.status !== 'not-started')
+    .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
+    .slice(0, 4)
+
+  const getSubjectName = (subjectId: SubjectKey) => {
+    const subject = subjectData.find((item) => item.id === subjectId)
+    return subject
+      ? (locale === 'si' ? subject.titleSi : subject.titleEn)
+      : subjectId
+  }
 
   const activeLessonEntry = selectedLesson
     ? syllabusEntries.find((entry) => entry.id === selectedLesson.entryId)
@@ -456,6 +471,26 @@ function App() {
 
   return (
     <div className={`app-shell ${dark ? 'theme-dark' : 'theme-light'}`}>
+      <style>{`
+        .snapshot-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 18px 0; }
+        .snapshot-stats > div { min-width: 0; padding: 13px 10px; border: 1px solid var(--border, rgba(128,128,128,.18)); border-radius: 12px; background: var(--surface-soft, rgba(128,128,128,.06)); display: flex; flex-direction: column; gap: 4px; }
+        .snapshot-number { font-size: 23px; line-height: 1.2; font-weight: 750; color: var(--text-primary, inherit); }
+        .snapshot-label { font-size: 11px; color: var(--text-muted, #89909c); }
+        .quick-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+        .quick-actions .outline-btn { width: 100%; min-height: 38px; display: flex; align-items: center; justify-content: center; gap: 7px; font-size: 12px; }
+        .task-summary { margin: 10px 0 0; color: var(--text-muted, #89909c); font-size: 11px; }
+        .activity-list { display: flex; flex-direction: column; gap: 0; margin-top: 8px; }
+        .activity-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--border, rgba(128,128,128,.14)); min-width: 0; }
+        .activity-row:last-child { border-bottom: 0; padding-bottom: 0; }
+        .activity-dot { width: 8px; height: 8px; flex: 0 0 8px; border-radius: 50%; background: #8792a2; }
+        .activity-dot.completed { background: #27ae78; }
+        .activity-dot.in-progress { background: #6595ed; }
+        .activity-copy { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 3px; }
+        .activity-copy strong { font-size: 12px; font-weight: 650; }
+        .activity-copy span, .activity-row time { color: var(--text-muted, #89909c); font-size: 10px; }
+        .activity-row time { white-space: nowrap; }
+        @media (max-width: 520px) { .snapshot-stats { gap: 6px; } .snapshot-stats > div { padding: 10px 7px; } .snapshot-number { font-size: 20px; } .snapshot-label { font-size: 10px; } }
+      `}</style>
       {mobileOpen && (
         <button
           className="mobile-scrim"
@@ -655,16 +690,40 @@ function App() {
                 <div className="panel chart-panel">
                   <div className="panel-heading compact">
                     <div>
-                      <h2>{t.weekly}</h2>
-                      <p>{locale === 'si' ? 'පසුගිය දින 7' : 'Last 7 days'}</p>
+                      <div className="eyebrow">{locale === 'si' ? 'ඔබේ ඉගෙනුම් සාරාංශය' : 'YOUR STUDY SNAPSHOT'}</div>
+                      <h2>{locale === 'si' ? 'ඔබේ ප්‍රගතිය' : 'Your progress'}</h2>
+                      <p>{locale === 'si' ? 'ඔබ කළ වැඩවල සජීවී සාරාංශයක්' : 'A live summary of your learning activity'}</p>
                     </div>
-                    <span className="chart-total">—</span>
+                    <Activity size={20} className="muted-icon" />
                   </div>
-                  <p className="small-note">
-                    {locale === 'si'
-                      ? 'අධ්‍යයන කාලය මැනීමේ පහසුකම ඉදිරියේදී එක් කරනු ලැබේ.'
-                      : 'Study-time tracking will be added in a later update.'}
-                  </p>
+                  <div className="snapshot-stats">
+                    <div>
+                      <span className="snapshot-number">{completedLessons}</span>
+                      <span className="snapshot-label">{locale === 'si' ? 'සම්පූර්ණයි' : 'Completed'}</span>
+                    </div>
+                    <div>
+                      <span className="snapshot-number">{inProgressLessons}</span>
+                      <span className="snapshot-label">{locale === 'si' ? 'කරගෙන යයි' : 'In progress'}</span>
+                    </div>
+                    <div>
+                      <span className="snapshot-number">{bookmarks.length}</span>
+                      <span className="snapshot-label">{locale === 'si' ? 'සුරැකි' : 'Saved'}</span>
+                    </div>
+                  </div>
+                  <div className="quick-actions">
+                    <button className="outline-btn" onClick={() => changePage('subjects')}>
+                      <BookOpen size={15} />{locale === 'si' ? 'විෂයයන්' : 'Subjects'}
+                    </button>
+                    <button className="outline-btn" onClick={() => changePage('planner')}>
+                      <CalendarDays size={15} />{locale === 'si' ? 'සැලසුම' : 'Planner'}
+                    </button>
+                    <button className="outline-btn" onClick={() => changePage('practicals')}>
+                      <Beaker size={15} />{locale === 'si' ? 'ප්‍රායෝගික' : 'Practicals'}
+                    </button>
+                    <button className="outline-btn" onClick={() => changePage('bookmarks')}>
+                      <Bookmark size={15} />{locale === 'si' ? 'සුරැකි' : 'Bookmarks'}
+                    </button>
+                  </div>
                 </div>
 
                 <div className="panel tasks-panel">
@@ -709,6 +768,49 @@ function App() {
                     />
                     <button onClick={addTask} aria-label={t.addTask}>+</button>
                   </div>
+                  <p className="task-summary">
+                    {locale === 'si'
+                      ? `සම්පූර්ණ නොකළ කාර්යයන් ${pendingTasks}ක් ඇත.`
+                      : `${pendingTasks} task${pendingTasks === 1 ? '' : 's'} remaining.`}
+                  </p>
+                </div>
+
+                <div className="panel activity-panel">
+                  <div className="panel-heading compact">
+                    <div>
+                      <h2>{locale === 'si' ? 'මෑතකාලීන ක්‍රියාකාරකම්' : 'Recent activity'}</h2>
+                      <p>{locale === 'si' ? 'ඔබේ නවතම ඉගෙනුම් යාවත්කාලීන' : 'Your latest learning updates'}</p>
+                    </div>
+                    <Clock3 size={18} className="muted-icon" />
+                  </div>
+                  {recentStudyActivity.length === 0 ? (
+                    <p className="small-note">
+                      {locale === 'si'
+                        ? 'ඔබ පාඩමක් ආරම්භ කළ විට හෝ සම්පූර්ණ කළ විට මෙහි පෙන්වනු ඇත.'
+                        : 'Your recent learning updates will appear here when you start or complete lessons.'}
+                    </p>
+                  ) : (
+                    <div className="activity-list">
+                      {recentStudyActivity.map((item) => (
+                        <div className="activity-row" key={item.id}>
+                          <span className={`activity-dot ${item.status}`} />
+                          <div className="activity-copy">
+                            <strong>{getSubjectName(item.subjectId)}</strong>
+                            <span>
+                              {item.status === 'completed'
+                                ? (locale === 'si' ? 'පාඩම සම්පූර්ණ කළා' : 'Lesson completed')
+                                : (locale === 'si' ? 'ඉගෙනීම ආරම්භ කළා' : 'Learning in progress')}
+                            </span>
+                          </div>
+                          <time dateTime={item.updatedAt}>
+                            {new Date(item.updatedAt).toLocaleDateString(locale === 'si' ? 'si-LK' : 'en-GB', {
+                              day: 'numeric', month: 'short',
+                            })}
+                          </time>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             </section>
