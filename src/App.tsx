@@ -80,6 +80,7 @@ const daysUntilExam = Math.max(
 
 function App() {
   const [selectedGrade, setSelectedGrade] = useState<SyllabusGrade>(12)
+  const [selectedUnitId, setSelectedUnitId] = useState<string | null>(null)
   const [locale, setLocale] = useState<Locale>(() => (localStorage.getItem('alhub-locale') as Locale) || 'si')
   const [dark, setDark] = useState(() => localStorage.getItem('alhub-theme') !== 'light')
   const [page, setPage] = useState<Page>('overview')
@@ -741,14 +742,14 @@ function App() {
     <div className="grade-selector">
       <button
         className={selectedGrade === 12 ? 'active' : ''}
-        onClick={() => setSelectedGrade(12)}
+        onClick={() => { setSelectedGrade(12); setSelectedUnitId(null) }}
       >
         Grade 12
       </button>
 
       <button
         className={selectedGrade === 13 ? 'active' : ''}
-        onClick={() => setSelectedGrade(13)}
+        onClick={() => { setSelectedGrade(13); setSelectedUnitId(null) }}
       >
         Grade 13
       </button>
@@ -769,105 +770,104 @@ function App() {
         </h3>
 
         <div className="syllabus-entry-list">
+          {entries.length === 0 && (
+            <p className="small-note">
+              {locale === 'si'
+                ? 'මෙම ශ්‍රේණිය සඳහා ඒකක දත්ත තවම එක් කර නැත.'
+                : 'No syllabus units have been added for this grade yet.'}
+            </p>
+          )}
           {entries.map((entry) => {
-            const isBookmarked = bookmarks.some(
-              (item) => item.lessonId === entry.id
-            )
-            const isCompleted = progress.some(
-              (item) => item.lessonId === entry.id && item.status === 'completed'
-            )
+            const isExpanded = selectedUnitId === entry.id
+            const lessonCount = entry.lessons?.length ?? 0
 
             return (
-              <div className="syllabus-entry" key={entry.id}>
-                <div className="syllabus-entry-main">
-                  <strong>
-                    {entry.kind === 'unit'
-                      ? `Unit ${entry.number}: `
-                      : ''}
-                    {locale === 'si'
-                      ? entry.titleSi || entry.titleEn
-                      : entry.titleEn}
-                  </strong>
+              <div className="syllabus-entry" key={entry.id} style={{ display: 'block' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
+                  <div className="syllabus-entry-main">
+                    <strong>
+                      {entry.kind === 'unit' ? `Unit ${entry.number}: ` : ''}
+                      {locale === 'si'
+                        ? entry.titleSi || entry.titleEn
+                        : entry.titleEn || entry.titleSi}
+                    </strong>
 
-                  {entry.competencyCodes?.length ? (
-                    <small>
-                      {locale === 'si' ? 'නිපුණතා: ' : 'Competencies: '}
-                      {entry.competencyCodes.join(', ')}
-                    </small>
-                  ) : null}
+                    {entry.competencyCodes?.length ? (
+                      <small>
+                        {locale === 'si' ? 'නිපුණතා: ' : 'Competencies: '}
+                        {entry.competencyCodes.join(', ')}
+                      </small>
+                    ) : null}
 
-                  {entry.periods !== undefined && (
-                    <small>{entry.periods} {locale === 'si' ? 'කාලච්ඡේද' : 'periods'}</small>
-                  )}
-                </div>
-
-                <div className="syllabus-entry-actions" style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-                  <button
-                    className={`icon-btn ${isBookmarked ? 'selected' : ''}`}
-                    type="button"
-                    title={isBookmarked
-                      ? (locale === 'si' ? 'සුරැකීම ඉවත් කරන්න' : 'Remove bookmark')
-                      : (locale === 'si' ? 'පාඩම සුරකින්න' : 'Bookmark item')}
-                    aria-label={isBookmarked
-                      ? (locale === 'si' ? 'සුරැකීම ඉවත් කරන්න' : 'Remove bookmark')
-                      : (locale === 'si' ? 'පාඩම සුරකින්න' : 'Bookmark item')}
-                    onClick={async () => {
-                      if (!user) {
-                        setModal(true)
-                        return
-                      }
-
-                      try {
-                        if (isBookmarked) {
-                          const saved = bookmarks.find((item) => item.lessonId === entry.id)
-                          if (saved) await removeBookmark(user.uid, saved.id)
-                        } else {
-                          await addBookmark(user.uid, {
-                            lessonId: entry.id,
-                            subjectId: entry.subjectId,
-                            unitId: entry.id,
-                            titleSi: entry.titleSi || entry.titleEn || 'Untitled',
-                            titleEn: entry.titleEn || entry.titleSi || 'Untitled',
-                          })
-                        }
-                      } catch (error: unknown) {
-                        console.error('Bookmark update failed:', error)
-                      }
-                    }}
-                  >
-                    <Bookmark size={16} fill={isBookmarked ? 'currentColor' : 'none'} />
-                  </button>
+                    {entry.periods !== undefined && (
+                      <small>
+                        {entry.periods} {locale === 'si' ? 'කාලච්ඡේද' : 'periods'}
+                      </small>
+                    )}
+                  </div>
 
                   <button
-                    className={`icon-btn ${isCompleted ? 'selected' : ''}`}
+                    className="outline-btn"
                     type="button"
-                    title={isCompleted
-                      ? (locale === 'si' ? 'සම්පූර්ණ කළ ලෙස සලකුණු කර ඇත' : 'Completed')
-                      : (locale === 'si' ? 'සම්පූර්ණ කළ ලෙස සලකුණු කරන්න' : 'Mark as completed')}
-                    aria-label={isCompleted
-                      ? (locale === 'si' ? 'සම්පූර්ණ කළ ලෙස සලකුණු කර ඇත' : 'Completed')
-                      : (locale === 'si' ? 'සම්පූර්ණ කළ ලෙස සලකුණු කරන්න' : 'Mark as completed')}
-                    onClick={async () => {
-                      if (!user) {
-                        setModal(true)
-                        return
-                      }
-
-                      try {
-                        await updateLessonProgress(
-                          user.uid,
-                          entry.id,
-                          entry.subjectId,
-                          isCompleted ? 'in-progress' : 'completed'
-                        )
-                      } catch (error: unknown) {
-                        console.error('Lesson progress update failed:', error)
-                      }
-                    }}
+                    aria-expanded={isExpanded}
+                    onClick={() => setSelectedUnitId(isExpanded ? null : entry.id)}
                   >
-                    <Check size={16} />
+                    {isExpanded
+                      ? (locale === 'si' ? 'වසා දමන්න' : 'Close')
+                      : (locale === 'si' ? 'ඒකකය බලන්න' : 'View unit')}
+                    <ChevronDown
+                      size={15}
+                      style={{ transform: isExpanded ? 'rotate(180deg)' : 'none' }}
+                    />
                   </button>
                 </div>
+
+                {isExpanded && (
+                  <div className="unit-detail-panel" style={{ marginTop: 16, paddingTop: 16, borderTop: '1px solid var(--border, rgba(128,128,128,.2))' }}>
+                    <h4 style={{ margin: '0 0 8px' }}>
+                      {locale === 'si' ? 'ඒකක විස්තර' : 'Unit details'}
+                    </h4>
+
+                    {entry.competencyCodes?.length ? (
+                      <p className="small-note">
+                        {locale === 'si' ? 'අදාළ නිපුණතා: ' : 'Related competencies: '}
+                        {entry.competencyCodes.join(', ')}
+                      </p>
+                    ) : null}
+
+                    {entry.periods !== undefined && (
+                      <p className="small-note">
+                        {locale === 'si' ? 'කාලච්ඡේද ගණන: ' : 'Periods: '}
+                        {entry.periods}
+                      </p>
+                    )}
+
+                    {lessonCount > 0 ? (
+                      <p className="small-note">
+                        {locale === 'si'
+                          ? `මෙම ඒකකයට පාඩම් ${lessonCount}ක් ඇතුළත් වේ.`
+                          : `${lessonCount} lesson(s) are listed in this unit.`}
+                      </p>
+                    ) : (
+                      <div className="info-banner" style={{ marginTop: 12 }}>
+                        <BookOpen size={18} />
+                        <p>
+                          {locale === 'si'
+                            ? 'මෙම ඒකකයේ තනි පාඩම් තවම ඇතුළත් කර නැත. නිල සම්පත් අනුව පාඩම් ලැයිස්තුව එක් කළ පසු මෙහි පෙන්වනු ඇත.'
+                            : 'Individual lessons have not been added to this unit yet. The lesson list will appear here after it is added from the source materials.'}
+                        </p>
+                      </div>
+                    )}
+
+                    {entry.resources?.length ? (
+                      <p className="small-note">
+                        {locale === 'si'
+                          ? `සම්පත් ${entry.resources.length}ක් ඇත.`
+                          : `${entry.resources.length} resource(s) are available.`}
+                      </p>
+                    ) : null}
+                  </div>
+                )}
               </div>
             )
           })}
